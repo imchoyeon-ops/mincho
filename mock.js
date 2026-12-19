@@ -1,6 +1,6 @@
 // 체험 모드: 서버 없이 가짜 데이터로 똑같이 움직여요 (이 폰에만 저장).
 (function (global) {
-  var KEY = 'mincho_demo_state_v2';
+  var KEY = 'mincho_demo_state_v3';
   function today() {
     var d = new Date();
     return d.getFullYear() + '-' + pad2(d.getMonth() + 1) + '-' + pad2(d.getDate());
@@ -28,10 +28,27 @@
       logs: [
         { date: addDays(t, -1), person: '초연', type: '보너스', food: 0, full: 0, bones: 10, ref: '' },
         { date: addDays(t, -2), person: '유민', type: '먹이', food: 0, full: 5, bones: 4, ref: '' },
+        { date: addDays(t, -1), person: '초연', type: '먹이', food: 0, full: 5, bones: 3, ref: '' },
+        { date: addDays(t, -3), person: '유민', type: '먹이', food: 0, full: 5, bones: 2, ref: '' },
+        { date: addDays(t, -4), person: '초연', type: '먹이', food: 0, full: 5, bones: 1, ref: '' },
         { date: t, person: '유민', type: '기록', food: 2, full: 0, bones: 0, ref: 'd9' }
       ],
-      notes: [{ date: addDays(t, -1), person: '유민', text: '오늘 라온이 산책 고마워!' }, { date: addDays(t, -1), person: '초연', text: '내일은 무지출 도전 🐾' },
-        { date: t, person: '유민', text: '점심 맛있게 먹어~' }],
+      notes: [{ date: addDays(t, -1), person: '유민', text: '오늘 몽실이 산책 고마워!', reaction: '❤️', read: true },
+        { date: addDays(t, -1), person: '초연', text: '내일은 무지출 도전 🐾', reaction: '👍', read: true },
+        { date: t, person: '유민', text: '점심 맛있게 먹어~', reaction: '', read: false }],
+      oldTx: [
+        tx(-20, '유민', '수입', '급여', '월급', 2500000), tx(-18, '초연', '지출', '식비', '마라탕', 17000),
+        tx(-15, '초연', '지출', '카페·간식', '커피', 4500), tx(-12, '유민', '지출', '교통', '택시', 11000),
+        tx(-9, '초연', '저축·투자', '비상금', '커플통장', 300000), tx(-8, '초연', '지출', '카페·간식', '커피', 4500)
+      ],
+      reports: [
+        { period: lab(addDays(t, -33), addDays(t, -4)), people: [
+          { person: '초연', income: 1820000, spend: 640000, saving: 600000, top: '식비 21만 · 사업 경비 15만' },
+          { person: '유민', income: 2500000, spend: 910000, saving: 750000, top: '식비 32만 · 교통 12만' }], assetChange: 1350000 },
+        { period: lab(addDays(t, -63), addDays(t, -34)), people: [
+          { person: '초연', income: 1500000, spend: 720000, saving: 400000, top: '식비 25만' },
+          { person: '유민', income: 2500000, spend: 980000, saving: 700000, top: '여행 30만' }], assetChange: 980000 }],
+      settings: { evening: true, note: true },
       items: [], flags: [],
       goals: [{ name: '비상금', target: 10000000, cat: '비상금', item: '비상금', base: 2200000, baseDate: addDays(t, -7) },
         { name: '결혼자금', target: 0, cat: '결혼자금', item: '결혼자금', base: 0, baseDate: addDays(t, -7) },
@@ -46,12 +63,13 @@
       trend: [{ date: addDays(t, -40), total: 7900000 }, { date: addDays(t, -10), total: 8350000 }]
     };
   }
+  function lab(a, b) { return '가계부 ' + a.replace(/-/g, '.') + '~' + b.replace(/-/g, '.'); }
   function load() { try { var s = JSON.parse(localStorage.getItem(KEY)); if (s) return s; } catch (e) {} var s2 = seed(); save(s2); return s2; }
   function save(s) { try { localStorage.setItem(KEY, JSON.stringify(s)); } catch (e) {} }
 
   function raon(s) {
     var t = today(), fedBy = {}, bowl = 0, bones = 0, life = 0, td = {};
-    RULES.PEOPLE.forEach(function (p) { td[p] = { 기록: 0, 한마디: false, 출석: false, 무지출: 'none', 저축: 0 }; });
+    RULES.PEOPLE.forEach(function (p) { td[p] = { 기록: 0, 한마디: false, 출석: false, 무지출: 'none', 저축: 0, 준사료: 0 }; });
     s.logs.forEach(function (r) {
       fedBy[r.date] = (fedBy[r.date] || 0) + r.full; bones += r.bones; if (r.bones > 0) life += r.bones;
       if (r.date !== t) return;
@@ -60,6 +78,7 @@
       if (/^저축/.test(r.type)) td[r.person].저축 += r.food;
       if (r.type === '한마디') td[r.person].한마디 = true;
       if (r.type === '출석') td[r.person].출석 = true;
+      if (r.type === '먹이') td[r.person].준사료 += -r.food;
       if (r.type === '무지출') td[r.person].무지출 = 'done';
       if (r.type === '무지출취소') td[r.person].무지출 = 'revoked';
     });
@@ -67,7 +86,9 @@
     var fed = fedBy[t] || 0, streak = 0, d = addDays(t, -1);
     while (d >= s.start && (fedBy[d] || 0) < RULES.FULL) { streak++; d = addDays(d, -1); }
     var lv = levelFor(life), st = stageFor(lv);
-    return { bowl: Math.max(0, bowl), fed: fed, full: RULES.FULL, mood: moodFor(fed, streak), hungryDays: fed >= RULES.FULL ? 0 : streak + 1,
+    var now = 0, dd = fed >= RULES.FULL ? t : addDays(t, -1);
+    while ((fedBy[dd] || 0) >= RULES.FULL) { now++; dd = addDays(dd, -1); }
+    return { streak: now, bestStreak: Math.max(now, 6), streakEvery: RULES.STREAK_EVERY, streakBones: RULES.STREAK_BONES, bowl: Math.max(0, bowl), fed: fed, full: RULES.FULL, mood: moodFor(fed, streak), hungryDays: fed >= RULES.FULL ? 0 : streak + 1,
       bones: bones, lifetime: life, level: lv, stage: st, stageName: stageName(st), levelFrom: levelThreshold(lv), levelTo: levelThreshold(lv + 1),
       equipped: s.items.filter(function (i) { return i.on; }).map(function (i) { return i.id; }), today: td };
   }
@@ -75,7 +96,10 @@
     return s.goals.map(function (g) {
       var cur = g.base + s.tx.filter(function (r) { return r.kind === '저축·투자' && r.category === g.cat && r.date > g.baseDate; })
         .reduce(function (a, r) { return a + r.amount; }, 0);
-      return { name: g.name, target: g.target, current: cur, pct: goalPct(cur, g.target) };
+      var recent = s.tx.concat(s.oldTx || []).filter(function (r) { return r.kind === '저축·투자' && r.category === g.cat && r.date > addDays(today(), -30); })
+        .reduce(function (a, r) { return a + r.amount; }, 0) / 30;
+      var eta = g.target > 0 && cur < g.target && recent > 0 ? addDays(today(), Math.ceil((g.target - cur) / recent)) : null;
+      return { name: g.name, target: g.target, current: cur, pct: goalPct(cur, g.target), perMonth: Math.round(recent * 30), eta: eta };
     });
   }
   function pcts(gs) { var o = {}; gs.forEach(function (g) { o[g.name] = g.pct; }); return o; }
@@ -119,7 +143,7 @@
       var t = today(), banner = {};
       RULES.PEOPLE.forEach(function (p) {
         var mine = s.tx.filter(function (r) { return r.date === t && r.person === p; }), sp = countableSpend(mine);
-        banner[p] = { spend: sp, hasRecord: mine.length > 0 };
+        banner[p] = { spend: sp, total: mine.filter(function (r) { return r.kind === '지출'; }).reduce(function (a, r) { return a + r.amount; }, 0), hasRecord: mine.length > 0 };
       });
       var spend = {}, by = {};
       RULES.PEOPLE.forEach(function (p) { spend[p] = 0; });
@@ -130,11 +154,11 @@
         c.total += r.amount; c[r.person] += r.amount;
       });
       var gs = goals(s), a = totals(s), nt = {};
-      s.notes.forEach(function (n) { if (n.date === t) nt[n.person] = n.text; });
+      s.notes.forEach(function (n) { if (n.date === t) nt[n.person] = { text: n.text, reaction: n.reaction || '', read: !!n.read }; });
       return { me: me, today: t, rules: RULES, banner: banner, raon: raon(s), goals: gs, unlocked: unlockedSpecials(pcts(gs)), assets: a,
         period: { name: '체험 가계부', start: addDays(t, -6), end: addDays(t, 24), spend: spend,
           top: Object.keys(by).map(function (k) { return by[k]; }).sort(function (x, y) { return y.total - x.total; }).slice(0, 5) },
-        trend: s.trend.concat([{ date: t, total: a.합계 }]), notesToday: nt };
+        trend: s.trend.concat([{ date: t, total: a.합계 }]), notesToday: nt, recap: (s.reports || [])[0] || null };
     },
     categories: function () { return CATS; },
     parse: function (s, me, q) {
@@ -151,8 +175,12 @@
       var got = txRewards(tx, rf > 0); got.forEach(function (g) { log(s, me, g.type, g.food, 0, 0, tx.id); });
       return { id: tx.id, rewards: got, noSpendRevoked: enforce(s).indexOf(me) >= 0 };
     },
-    listTx: function (s, me) {
-      return s.tx.slice().sort(function (a, b) { return a.date === b.date ? (a.id < b.id ? 1 : -1) : (a.date < b.date ? 1 : -1); })
+    periods: function (s) {
+      return [{ id: 'cur', start: s.start, end: addDays(s.start, 30) }, { id: 'prev', start: addDays(s.start, -30), end: addDays(s.start, -1) }];
+    },
+    listTx: function (s, me, q) {
+      var src = q.ledgerId === 'cur' ? s.tx : q.ledgerId === 'prev' ? (s.oldTx || []) : s.tx.concat(s.oldTx || []);
+      return src.slice().sort(function (a, b) { return a.date === b.date ? (a.id < b.id ? 1 : -1) : (a.date < b.date ? 1 : -1); })
         .map(function (r) { return Object.assign({}, r, { mine: r.person === me }); });
     },
     editTx: function (s, me, q) {
@@ -186,10 +214,27 @@
       var text = String(q.text || '').trim(); if (!text) throw new Error('한마디를 적어 주세요.');
       var n = s.notes.filter(function (x) { return x.date === today() && x.person === me; })[0];
       if (n) { n.text = text; return { rewards: [] }; }
-      s.notes.push({ date: today(), person: me, text: text }); log(s, me, '한마디', RULES.NOTE_FOOD);
+      s.notes.push({ date: today(), person: me, text: text, reaction: '', read: false }); log(s, me, '한마디', RULES.NOTE_FOOD);
+      // 체험 모드: 잠시 뒤 유민이 읽고 반응한 것처럼
+      var mine2 = s.notes[s.notes.length - 1]; mine2.read = true; mine2.reaction = '❤️';
       return { rewards: [{ type: '한마디', food: RULES.NOTE_FOOD }] };
     },
-    notes: function (s) { return s.notes.slice().sort(function (a, b) { return a.date < b.date ? 1 : -1; }); },
+    notes: function (s, me, q) {
+      if (q.markRead) s.notes.forEach(function (n) { if (n.person !== me) n.read = true; });
+      return s.notes.slice().sort(function (a, b) { return a.date < b.date ? 1 : -1; });
+    },
+    react: function (s, me, q) {
+      var n = s.notes.filter(function (x) { return x.date === q.date && x.person !== me; })[0];
+      if (!n) throw new Error('반응할 한마디를 찾지 못했어요.');
+      n.reaction = n.reaction === q.value ? '' : q.value;
+      return H.notes(s, me, {});
+    },
+    reports: function (s) { return s.reports || []; },
+    settings: function (s) { return s.settings; },
+    setSettings: function (s, me, q) {
+      if (q.name !== 'evening' && q.name !== 'note') throw new Error('모르는 설정이에요.');
+      s.settings[q.name] = !!q.value; return s.settings;
+    },
     shop: function (s) { return shop(s); },
     buy: function (s, me, q) {
       var it = ITEMS.filter(function (x) { return x.id === q.id; })[0];
@@ -220,15 +265,17 @@
     call: function (q) {
       return new Promise(function (ok, bad) {
         setTimeout(function () {
+          if (global.MockApi.offline) { bad(new Error('offline')); return; }
           try {
             var s = load();
             var out = H[q.action](s, '초연', q);
             save(s);
-            ok(JSON.parse(JSON.stringify(out)));
-          } catch (e) { bad(e); }
+            ok({ ok: true, data: JSON.parse(JSON.stringify(out)) });
+          } catch (e) { ok({ ok: false, error: e.message }); }
         }, 120);
       });
     },
+    offline: /[?&]offline/.test(location.search),
     reset: function () { localStorage.removeItem(KEY); }
   };
 })(window);
