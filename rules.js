@@ -2,11 +2,11 @@
 // 숫자를 바꾸고 싶으면 이 파일의 RULES만 고치면 돼요.
 
 var RULES = {
-  PET_NAME: '몽실이',     // 강아지 이름
+  PET_NAME: '최뭉치',     // 강아지 이름
   FULL: 5,                // 하루 배부름 (둘이 합쳐서)
   RECORD_FOOD: 2,         // 가계부 기록 (사람마다 하루 1번)
   NOTE_FOOD: 2,           // 매일 한마디 (사람마다 하루 1번)
-  CHECKIN_FOOD: 1,        // 출석 체크: 몽실이 쓰다듬기 (사람마다 하루 1번)
+  CHECKIN_FOOD: 1,        // 출석 체크: 최뭉치 쓰다듬기 (사람마다 하루 1번)
   NOSPEND_FOOD: 7,        // 오늘 무지출 선언 (바로 지급, 그날 지출을 기록하면 회수)
   SAVING_FOOD: 5,         // 보너스: 저축·투자 기록 1건당
   SAVING_MIN: 10000,      // 저축으로 인정하는 최소 금액
@@ -26,7 +26,7 @@ var ITEMS = [
   { id: 'beanie',  name: '털모자',        slot: 'head',  price: 100 },
   { id: 'stripe',  name: '줄무늬 티셔츠', slot: 'body',  price: 120 },
   { id: 'bone',    name: '왕뼈다귀 인형', slot: 'toy',   price: 150 },
-  { id: 'house',   name: '몽실이 집',     slot: 'bg',    price: 200 },
+  { id: 'house',   name: '최뭉치 집',     slot: 'bg',    price: 200 },
   { id: 'padding', name: '노란 패딩',     slot: 'body',  goal: '비상금',   pct: 25 },
   { id: 'crown',   name: '작은 왕관',     slot: 'head',  goal: '비상금',   pct: 50 },
   { id: 'cape',    name: '별 망토',       slot: 'body',  goal: '비상금',   pct: 75 },
@@ -177,7 +177,7 @@ var KEYWORDS = [
   ['지출', '결혼 준비', ['웨딩', '예식', '스드메', '청첩장', '예물', '혼수']],
   ['지출', '여행', ['여행', '숙소', '호텔', '항공', '비행기', '에어비앤비', '펜션']],
   ['지출', '세금·공과금', ['세금', '부가세', '종소세', '종합소득세', '건강보험', '건보', '국민연금', '과태료']],
-  ['지출', '기타 지출', ['라온', '강아지', '동물병원', '애견', '펫']]
+  ['지출', '기타 지출', ['라온', '몽실이', '최뭉치', '강아지', '동물병원', '애견', '펫']]
 ];
 
 function classifyByKeywords(content) {

@@ -185,9 +185,9 @@
     }).join('');
     return '<section class="card raon-card" id="raonCard">' +
       '<div class="stage-wrap" id="stageWrap"><div class="bubble" id="bubble"></div>' +
-      '<div class="raon-stage" id="raon" data-act="feed1" aria-label="' + h.rules.PET_NAME + '를 누르면 사료를 한 개 줘요">' +
+      '<div class="raon-stage" id="raon" data-act="feed1" aria-label="' + RULES.PET_NAME + '를 누르면 사료를 한 개 줘요">' +
       Raon.svg({ stage: r.stage, mood: r.mood, items: r.equipped }) + '</div></div>' +
-      '<div class="raon-name" id="raonName">' + esc(h.rules.PET_NAME) + ' <small>Lv.' + r.level + ' · ' + esc(r.stageName) + '</small></div>' +
+      '<div class="raon-name" id="raonName">' + esc(RULES.PET_NAME) + ' <small>Lv.' + r.level + ' · ' + esc(stageName(r.stage)) + '</small></div>' +
       moodLine(r) + '<div class="pips" id="pips" aria-label="배부름">' + pips + '</div>' +
       '<div class="bowl-area"><button class="bowl-btn" id="bowl" data-act="feed1" aria-label="사료 그릇">' + bowlSvg(r.bowl) + '</button>' +
       '<div class="bowl-side"><div>그릇에 사료 <span class="count" id="bowlCount">' + r.bowl + '</span>개</div>' +
@@ -210,7 +210,7 @@
     else ns = '<button class="btn small" data-act="noSpend">선언</button>';
     var nsRow = '<div class="mission' + (t.무지출 === 'done' ? ' done' : '') + '"><span class="mi">🚫</span><div class="mt"><b>오늘 무지출</b><span class="muted">사료 +' + R.NOSPEND_FOOD + ' · 지출 기록하면 회수</span></div>' + ns + '</div>';
     return '<section class="card"><h2>오늘의 미션 · ' + esc(S.me) + '</h2>' +
-      row('🐾', R.PET_NAME + ' 쓰다듬기 (출석)', R.CHECKIN_FOOD, t.출석, '<button class="btn small" data-act="checkin">쓰다듬기</button>') +
+      row('🐾', RULES.PET_NAME + ' 쓰다듬기 (출석)', R.CHECKIN_FOOD, t.출석, '<button class="btn small" data-act="checkin">쓰다듬기</button>') +
       row('🧾', '가계부 기록하기', R.RECORD_FOOD, t.기록, '<button class="btn small ghost" data-tab="rec">기록하러</button>') +
       row('💬', other(S.me) + '에게 한마디', R.NOTE_FOOD, t.한마디, '<button class="btn small ghost" data-tab="note">쓰러 가기</button>') +
       nsRow +
@@ -481,13 +481,13 @@
     }).join('') + '<button class="btn">목표 저장</button></form>';
     var st = S.settings;
     var setHtml = !st ? '<p class="loading">불러오는 중…</p>' :
-      '<label class="toggle"><input type="checkbox" data-change="evening"' + (st.evening ? ' checked' : '') + '><span>저녁 9시 미션 알림 메일<br><small class="muted">미션이 남았거나 ' + esc(R.PET_NAME) + '가 배고프면 보내요</small></span></label>' +
+      '<label class="toggle"><input type="checkbox" data-change="evening"' + (st.evening ? ' checked' : '') + '><span>저녁 9시 미션 알림 메일<br><small class="muted">미션이 남았거나 ' + esc(RULES.PET_NAME) + '가 배고프면 보내요</small></span></label>' +
       '<label class="toggle"><input type="checkbox" data-change="note"' + (st.note ? ' checked' : '') + '><span>한마디 알림 메일<br><small class="muted">' + esc(other(S.me)) + '가 한마디를 쓰면 보내요</small></span></label>' +
       '<p class="muted small">💡 아이폰 \'단축어\' 앱 → 자동화 → 특정 시간(예: 밤 9시) → \'URL 열기\'에 앱 주소를 넣으면 매일 그 시간에 앱이 열려요.</p>';
     shell('<section class="card"><h2>알림 메일</h2>' + setHtml + '</section>' +
       '<section class="card"><h2>재산 기준 잔액 수정</h2>' + assetHtml + '</section>' +
       '<section class="card"><h2>목표 금액</h2>' + goalHtml + '</section>' +
-      '<section class="card"><h2>' + esc(R.PET_NAME) + ' 규칙</h2><p class="muted" style="margin:0">' +
+      '<section class="card"><h2>' + esc(RULES.PET_NAME) + ' 규칙</h2><p class="muted" style="margin:0">' +
       '사람마다 하루 한 번씩: 쓰다듬기(출석) +' + R.CHECKIN_FOOD + ' · 가계부 기록 +' + R.RECORD_FOOD + ' · 한마디 +' + R.NOTE_FOOD + ' · 무지출 선언 +' + R.NOSPEND_FOOD + '<br>' +
       '보너스: ' + (R.SAVING_MIN / 10000) + '만 원 이상 저축·투자 기록 1건마다 +' + R.SAVING_FOOD + '<br>' +
       '둘이 합쳐 하루 ' + R.FULL + '개 먹으면 배불러요. 남은 사료는 다음 날로 안 넘어가요. 배부른 뒤에 준 사료는 뼈다귀 저금통으로 가요.<br>' +
@@ -738,7 +738,7 @@
     try {
       var res = await api('feed', { n: n });
       FEED.server = res;
-      if (res.level > lvBefore) toast('레벨 업! Lv.' + res.level + ' · ' + res.stageName);
+      if (res.level > lvBefore) toast('레벨 업! Lv.' + res.level + ' · ' + stageName(res.stage));
       applyServerIfIdle();
     } catch (e) {
       toast(e.message); FEED.pending = 0; FEED.server = null;

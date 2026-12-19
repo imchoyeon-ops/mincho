@@ -33,7 +33,7 @@
         { date: addDays(t, -4), person: '초연', type: '먹이', food: 0, full: 5, bones: 1, ref: '' },
         { date: t, person: '유민', type: '기록', food: 2, full: 0, bones: 0, ref: 'd9' }
       ],
-      notes: [{ date: addDays(t, -1), person: '유민', text: '오늘 몽실이 산책 고마워!', reaction: '❤️', read: true },
+      notes: [{ date: addDays(t, -1), person: '유민', text: '오늘 최뭉치 산책 고마워!', reaction: '❤️', read: true },
         { date: addDays(t, -1), person: '초연', text: '내일은 무지출 도전 🐾', reaction: '👍', read: true },
         { date: t, person: '유민', text: '점심 맛있게 먹어~', reaction: '', read: false }],
       oldTx: [
