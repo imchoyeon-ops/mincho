@@ -64,7 +64,7 @@
   function renderLogin(err) {
     $app.innerHTML =
       '<div class="login"><div class="logo">' + Raon.face() + '</div><h1>민초 가계부</h1>' +
-      '<p class="muted">유민 · 초연 · 라온이의 가계부</p><div class="box">' +
+      '<p class="muted">유민 · 초연 · ' + RULES.PET_NAME + '의 가계부</p><div class="box">' +
       (DEMO
         ? '<button class="btn" data-act="demoLogin">체험해 보기</button><p class="muted">지금은 서버가 연결되지 않은 체험 모드예요. 가짜 데이터로 움직여요.</p>'
         : '<div id="gbtn" style="display:flex;justify-content:center;min-height:44px"></div>' +
@@ -111,12 +111,12 @@
   function bannerHtml() {
     var h = S.home;
     if (!h) return '';
-    var b = h.banner[S.me];
-    if (b.spend > h.rules.NOSPEND_LIMIT)
-      return '<div class="banner over"><span>오늘 지출 <b>' + won(b.spend) + '</b> · 1만 원을 넘었어요</span></div>';
-    if (!b.hasRecord && !b.noSpend)
-      return '<div class="banner"><span>오늘 지출 <b>0원</b> · 기록하거나 무지출을 눌러야 보너스</span><button class="mini" data-act="noSpend">오늘 무지출</button></div>';
-    return '<div class="banner"><span>오늘 지출 <b>' + won(b.spend) + '</b> · 보너스까지 <b>' + won(b.left) + '</b> 남음</span></div>';
+    var b = h.banner[S.me], ns = h.raon.today[S.me].무지출;
+    if (ns === 'done')
+      return '<div class="banner"><span><b>무지출 성공 중!</b> 오늘 지출을 기록하면 사료 ' + h.rules.NOSPEND_FOOD + '개가 회수돼요</span></div>';
+    if (b.spend > 0)
+      return '<div class="banner over"><span>오늘 지출 <b>' + won(b.spend) + '</b>' + (ns === 'revoked' ? ' · 무지출 사료가 회수됐어요' : '') + '</span></div>';
+    return '<div class="banner"><span>오늘 지출 <b>0원</b> · 무지출이면 사료 <b>+' + h.rules.NOSPEND_FOOD + '</b></span><button class="mini" data-act="noSpend">오늘 무지출</button></div>';
   }
 
   // ---------- 홈 ----------
@@ -131,13 +131,14 @@
     for (var i = 0; i < r.full; i++) pips += '<span class="pip' + (i < r.fed ? ' on' : '') + '"></span>';
     var lvPct = Math.min(100, Math.round((r.lifetime - r.levelFrom) / Math.max(1, r.levelTo - r.levelFrom) * 100));
     var chips = h.rules.PEOPLE.map(function (p) {
-      var t = r.today[p] || { 기록: 0, 한마디: false };
-      return '<span class="chip">' + p + ' · 기록 ' + Math.min(t.기록, h.rules.RECORD_MAX) + '/' + h.rules.RECORD_MAX + ' · 한마디 ' + (t.한마디 ? '✓' : '–') + (t.저축 > 0 ? ' · 저축 +' + t.저축 : '') + '</span>';
+      var t = r.today[p];
+      var n = (t.기록 ? h.rules.RECORD_FOOD : 0) + (t.한마디 ? h.rules.NOTE_FOOD : 0) + (t.출석 ? h.rules.CHECKIN_FOOD : 0) + (t.무지출 === 'done' ? h.rules.NOSPEND_FOOD : 0) + t.저축;
+      return '<span class="chip">' + p + ' · 오늘 사료 +' + n + '</span>';
     }).join('');
     return '<section class="card raon-card" style="position:relative">' +
-      '<div class="raon-stage" id="raon" data-act="feed1" aria-label="라온이를 누르면 사료를 한 개 줘요">' +
+      '<div class="raon-stage" id="raon" data-act="feed1" aria-label="' + h.rules.PET_NAME + '를 누르면 사료를 한 개 줘요">' +
       Raon.svg({ stage: r.stage, mood: r.mood, items: r.equipped }) + '</div>' +
-      '<div class="raon-name">라온 <small>Lv.' + r.level + ' · ' + esc(r.stageName) + '</small></div>' +
+      '<div class="raon-name">' + esc(h.rules.PET_NAME) + ' <small>Lv.' + r.level + ' · ' + esc(r.stageName) + '</small></div>' +
       moodLine(r) + '<div class="pips" aria-label="배부름 ' + r.fed + '/' + r.full + '">' + pips + '</div>' +
       '<div class="bowl"><span>그릇에 사료 <span class="count">' + r.bowl + '</span>개</span>' +
       '<button class="btn small" data-act="feed1"' + (r.bowl ? '' : ' disabled') + '>한 개 주기</button>' +
@@ -145,6 +146,26 @@
       '<div class="bones">뼈다귀 저금통 <b>' + r.bones + '</b>개 · 다음 레벨까지 ' + Math.max(0, r.levelTo - r.lifetime) + '개</div>' +
       '<div class="bar lvbar"><i style="width:' + lvPct + '%"></i></div>' +
       '<div class="chips">' + chips + '</div></section>';
+  }
+  function missionCard(h) {
+    var R = h.rules, t = h.raon.today[S.me], b = h.banner[S.me];
+    function row(icon, title, food, done, btn) {
+      return '<div class="mission' + (done ? ' done' : '') + '"><span class="mi">' + icon + '</span><div class="mt"><b>' + title + '</b><span class="muted">사료 +' + food + '</span></div>' +
+        (done ? '<span class="check">✓</span>' : btn) + '</div>';
+    }
+    var ns;
+    if (t.무지출 === 'done') ns = '<span class="check">✓</span>';
+    else if (b.spend > 0) ns = '<span class="muted small">오늘은 지출 있음</span>';
+    else ns = '<button class="btn small" data-act="noSpend">선언</button>';
+    var nsRow = '<div class="mission' + (t.무지출 === 'done' ? ' done' : '') + '"><span class="mi">🚫</span><div class="mt"><b>오늘 무지출</b><span class="muted">사료 +' + R.NOSPEND_FOOD + ' · 지출 기록하면 회수</span></div>' + ns + '</div>';
+    return '<section class="card"><h2>오늘의 미션 · ' + esc(S.me) + '</h2>' +
+      row('🐾', R.PET_NAME + ' 쓰다듬기 (출석)', R.CHECKIN_FOOD, t.출석, '<button class="btn small" data-act="checkin">쓰다듬기</button>') +
+      row('🧾', '가계부 기록하기', R.RECORD_FOOD, t.기록, '<button class="btn small ghost" data-tab="rec">기록하러</button>') +
+      row('💬', other(S.me) + '에게 한마디', R.NOTE_FOOD, t.한마디, '<button class="btn small ghost" data-tab="note">쓰러 가기</button>') +
+      nsRow +
+      '<div class="mission bonus"><span class="mi">💰</span><div class="mt"><b>보너스 · 저축 기록</b><span class="muted">' + (R.SAVING_MIN / 10000) + '만 원 이상 1건마다 +' + R.SAVING_FOOD + (t.저축 > 0 ? ' · 오늘 +' + t.저축 : '') + '</span></div>' +
+      '<button class="btn small ghost" data-tab="rec">기록하러</button></div>' +
+      '<p class="muted" style="margin:10px 0 0">하루 ' + R.FULL + '개 먹으면 배불러요. 그 뒤에 주는 사료는 뼈다귀가 돼서 꾸미기에 써요.</p></section>';
   }
   function nextSpecial(goal) {
     var next = ITEMS.filter(function (it) { return it.goal === goal.name && (goal.pct == null || it.pct > goal.pct); })[0];
@@ -212,7 +233,7 @@
   }
   function renderHome() {
     var h = S.home;
-    shell(raonCard(h) + goalsCard(h) + assetsCard(h) + spendCard(h) + trendCard(h));
+    shell(raonCard(h) + missionCard(h) + goalsCard(h) + assetsCard(h) + spendCard(h) + trendCard(h));
   }
 
   // ---------- 기록 ----------
@@ -257,7 +278,7 @@
     shell('<section class="card"><h2>한 줄로 적기</h2>' +
       '<form class="quick" data-form="parse"><input name="q" placeholder="예) 택시 탔어 8000 · 어제 점심 1.2만" autocomplete="off" enterkeyhint="done"><button class="btn">확인</button></form>' +
       '<div id="draft">' + (S.draft ? txForm(S.draft) : '<p class="muted" style="margin:10px 0 0">돈이 들어오고 나간 걸 평소 말투로 적어요. 내 기록은 눌러서 고칠 수 있어요.</p>') + '</div></section>' +
-      (!b.hasRecord && !b.noSpend ? '<button class="btn ghost" style="width:100%" data-act="noSpend">오늘은 돈을 안 썼어요 (무지출)</button>' : '') +
+      (b.spend === 0 && S.home.raon.today[S.me].무지출 !== 'done' ? '<button class="btn ghost" style="width:100%" data-act="noSpend">오늘은 돈을 안 썼어요 (무지출 +' + S.home.rules.NOSPEND_FOOD + ')</button>' : '') +
       '<section class="card"><h2>최근 기록</h2>' + listHtml(S.list) + '</section>');
   }
 
@@ -317,17 +338,17 @@
     var R = S.home.rules;
     shell('<section class="card"><h2>재산 기준 잔액 수정</h2>' + assetHtml + '</section>' +
       '<section class="card"><h2>목표 금액</h2>' + goalHtml + '</section>' +
-      '<section class="card"><h2>라온이 규칙</h2><p class="muted" style="margin:0">' +
-      '기록 1건 사료 ' + R.RECORD_FOOD + ' (하루 최대 ' + R.RECORD_MAX + ') · 한마디 ' + R.NOTE_FOOD + ' · ' + (R.SAVING_MIN / 10000) + '만 원 이상 저축 1건 ' + R.SAVING_FOOD + '<br>' +
-      '둘이 합쳐 하루 ' + R.FULL + '개 먹으면 배불러요. 남은 사료는 다음 날로 안 넘어가요.<br>' +
-      '배부른 뒤에 준 사료와 하루 지출 ' + (R.NOSPEND_LIMIT / 10000) + '만 원 이하 보너스(' + R.NOSPEND_BONES + ')는 뼈다귀 저금통으로 가요.<br>' +
-      '1만 원 계산에서 빼는 것: ' + R.EXCLUDED.join(', ') + '</p></section>' +
+      '<section class="card"><h2>' + esc(R.PET_NAME) + ' 규칙</h2><p class="muted" style="margin:0">' +
+      '사람마다 하루 한 번씩: 쓰다듬기(출석) +' + R.CHECKIN_FOOD + ' · 가계부 기록 +' + R.RECORD_FOOD + ' · 한마디 +' + R.NOTE_FOOD + ' · 무지출 선언 +' + R.NOSPEND_FOOD + '<br>' +
+      '보너스: ' + (R.SAVING_MIN / 10000) + '만 원 이상 저축·투자 기록 1건마다 +' + R.SAVING_FOOD + '<br>' +
+      '둘이 합쳐 하루 ' + R.FULL + '개 먹으면 배불러요. 남은 사료는 다음 날로 안 넘어가요. 배부른 뒤에 준 사료는 뼈다귀 저금통으로 가요.<br>' +
+      '무지출을 선언한 날 지출을 기록하면 사료 ' + R.NOSPEND_FOOD + '개가 회수돼요. 무지출을 깨지 않는 지출: ' + R.EXCLUDED.join(', ') + '</p></section>' +
       '<section class="card"><div class="row"><span>' + esc(S.me) + '(으)로 로그인됨</span><button class="btn small ghost" data-act="logout">로그아웃</button></div></section>');
   }
 
   // ---------- 그리기 / 불러오기 ----------
   function render() {
-    if (!S.home) { $app.innerHTML = '<p class="loading">라온이 부르는 중…</p>'; return; }
+    if (!S.home) { $app.innerHTML = '<p class="loading">' + RULES.PET_NAME + ' 부르는 중…</p>'; return; }
     ({ home: renderHome, rec: renderRec, note: renderNote, shop: renderShop, more: renderMore })[S.tab]();
   }
   async function refresh() {
@@ -369,7 +390,7 @@
       if (st) { st.classList.remove('bounce'); void st.offsetWidth; st.classList.add('bounce'); }
       var r2 = S.home.raon;
       floaty(r2.fed > before ? '냠 +' + (r2.fed - before) : '뼈다귀 +' + n);
-      if (before < r2.full && r2.fed >= r2.full) toast('라온이 배불러요! 이제 주는 사료는 뼈다귀가 돼요');
+      if (before < r2.full && r2.fed >= r2.full) toast(RULES.PET_NAME + ' 배불러요! 이제 주는 사료는 뼈다귀가 돼요');
     } catch (e) { toast(e.message); }
   }
 
@@ -401,7 +422,11 @@
       else if (act === 'goMore') go('more');
       else if (act === 'tip') { var tp = t.querySelector('.tip'); tp.hidden = !tp.hidden; }
       else if (act === 'trendTip') { var p = S.home.trend[+t.dataset.i]; document.getElementById('trendTip').textContent = p.date.slice(5).replace('-', '.') + ' · ' + won(p.total); }
-      else if (act === 'noSpend') { await api('noSpend'); S.home = await api('home'); render(); toast('오늘 무지출! 자정에 1만 원 이하면 뼈다귀 +' + S.home.rules.NOSPEND_BONES); }
+      else if (act === 'noSpend') {
+        if (!confirm('오늘 무지출을 선언할까요? 오늘 지출을 기록하면 사료가 회수돼요.')) return;
+        var ns = await api('noSpend'); S.home = await api('home'); render(); toast('무지출 선언! ' + rewardText(ns.rewards));
+      }
+      else if (act === 'checkin') { var ck = await api('checkin'); S.home = await api('home'); render(); toast('쓰담쓰담! ' + rewardText(ck.rewards)); }
       else if (act === 'kind') {
         var form = t.closest('form');
         form.querySelectorAll('.seg button').forEach(function (b) { b.classList.toggle('on', b === t); });
@@ -443,12 +468,12 @@
         var tx = readTx(form, S.draft);
         var res = await api('addTx', { tx: tx });
         S.draft = null;
-        toast(rewardText(res.rewards) || '저장했어요 (오늘 기록 사료는 다 받았어요)');
+        toast(res.noSpendRevoked ? '저장했어요 · 무지출 사료 ' + S.home.rules.NOSPEND_FOOD + '개가 회수됐어요' : (rewardText(res.rewards) || '저장했어요 (오늘 기록 사료는 이미 받았어요)'));
         S.list = await api('listTx'); S.home = await api('home'); render();
       }
       else if (kind === 'edit') {
-        await api('editTx', { id: S.editing.id, tx: readTx(form, S.editing) });
-        closeSheet(); toast('고쳤어요');
+        var er = await api('editTx', { id: S.editing.id, tx: readTx(form, S.editing) });
+        closeSheet(); toast(er.noSpendRevoked ? '고쳤어요 · 무지출 사료가 회수됐어요' : '고쳤어요');
         S.list = await api('listTx'); S.home = await api('home'); render();
       }
       else if (kind === 'note') {

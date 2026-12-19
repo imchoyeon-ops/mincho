@@ -1,6 +1,6 @@
 // 체험 모드: 서버 없이 가짜 데이터로 똑같이 움직여요 (이 폰에만 저장).
 (function (global) {
-  var KEY = 'mincho_demo_state';
+  var KEY = 'mincho_demo_state_v2';
   function today() {
     var d = new Date();
     return d.getFullYear() + '-' + pad2(d.getMonth() + 1) + '-' + pad2(d.getDate());
@@ -27,8 +27,8 @@
       ],
       logs: [
         { date: addDays(t, -1), person: '초연', type: '보너스', food: 0, full: 0, bones: 10, ref: '' },
-        { date: addDays(t, -2), person: '유민', type: '먹이', food: 0, full: 10, bones: 4, ref: '' },
-        { date: t, person: '유민', type: '기록', food: 1, full: 0, bones: 0, ref: 'd9' }
+        { date: addDays(t, -2), person: '유민', type: '먹이', food: 0, full: 5, bones: 4, ref: '' },
+        { date: t, person: '유민', type: '기록', food: 2, full: 0, bones: 0, ref: 'd9' }
       ],
       notes: [{ date: addDays(t, -1), person: '유민', text: '오늘 라온이 산책 고마워!' }, { date: addDays(t, -1), person: '초연', text: '내일은 무지출 도전 🐾' },
         { date: t, person: '유민', text: '점심 맛있게 먹어~' }],
@@ -51,7 +51,7 @@
 
   function raon(s) {
     var t = today(), fedBy = {}, bowl = 0, bones = 0, life = 0, td = {};
-    RULES.PEOPLE.forEach(function (p) { td[p] = { 기록: 0, 한마디: false, 저축: 0 }; });
+    RULES.PEOPLE.forEach(function (p) { td[p] = { 기록: 0, 한마디: false, 출석: false, 무지출: 'none', 저축: 0 }; });
     s.logs.forEach(function (r) {
       fedBy[r.date] = (fedBy[r.date] || 0) + r.full; bones += r.bones; if (r.bones > 0) life += r.bones;
       if (r.date !== t) return;
@@ -59,7 +59,11 @@
       if (/^기록/.test(r.type)) td[r.person].기록 += r.food;
       if (/^저축/.test(r.type)) td[r.person].저축 += r.food;
       if (r.type === '한마디') td[r.person].한마디 = true;
+      if (r.type === '출석') td[r.person].출석 = true;
+      if (r.type === '무지출') td[r.person].무지출 = 'done';
+      if (r.type === '무지출취소') td[r.person].무지출 = 'revoked';
     });
+    RULES.PEOPLE.forEach(function (p) { td[p].기록 = td[p].기록 > 0; });
     var fed = fedBy[t] || 0, streak = 0, d = addDays(t, -1);
     while (d >= s.start && (fedBy[d] || 0) < RULES.FULL) { streak++; d = addDays(d, -1); }
     var lv = levelFor(life), st = stageFor(lv);
@@ -80,6 +84,19 @@
     s.assets.forEach(function (a) { o[a.person] += a.amount; });
     s.tx.forEach(function (r) { if (r.date > s.baseDate && o[r.person] != null) o[r.person] += r.kind === '수입' ? r.amount : r.kind === '지출' ? -r.amount : 0; });
     o.합계 = o.초연 + o.유민 + o.공동; return o;
+  }
+  function nsState(s, p) {
+    var st = 'none';
+    s.logs.forEach(function (l) { if (l.date === today() && l.person === p) { if (l.type === '무지출') st = 'done'; if (l.type === '무지출취소') st = 'revoked'; } });
+    return st;
+  }
+  function enforce(s) {
+    var out = [];
+    RULES.PEOPLE.forEach(function (p) {
+      if (nsState(s, p) !== 'done') return;
+      if (countableSpend(s.tx.filter(function (r) { return r.date === today() && r.person === p; })) > 0) { log(s, p, '무지출취소', -RULES.NOSPEND_FOOD); out.push(p); }
+    });
+    return out;
   }
   function log(s, p, type, food, full, bones, ref) { s.logs.push({ date: today(), person: p, type: type, food: food || 0, full: full || 0, bones: bones || 0, ref: ref || '' }); }
   function shop(s) {
@@ -102,7 +119,7 @@
       var t = today(), banner = {};
       RULES.PEOPLE.forEach(function (p) {
         var mine = s.tx.filter(function (r) { return r.date === t && r.person === p; }), sp = countableSpend(mine);
-        banner[p] = { spend: sp, left: RULES.NOSPEND_LIMIT - sp, hasRecord: mine.length > 0, noSpend: s.flags.indexOf(t + p) >= 0 };
+        banner[p] = { spend: sp, hasRecord: mine.length > 0 };
       });
       var spend = {}, by = {};
       RULES.PEOPLE.forEach(function (p) { spend[p] = 0; });
@@ -131,8 +148,8 @@
     addTx: function (s, me, q) {
       var tx = clean(Object.assign({}, q.tx)); tx.id = 'd' + Date.now(); tx.person = me; s.tx.push(tx);
       var rf = s.logs.filter(function (r) { return r.date === today() && r.person === me && /^기록/.test(r.type); }).reduce(function (a, r) { return a + r.food; }, 0);
-      var got = txRewards(tx, rf); got.forEach(function (g) { log(s, me, g.type, g.food, 0, 0, tx.id); });
-      return { id: tx.id, rewards: got };
+      var got = txRewards(tx, rf > 0); got.forEach(function (g) { log(s, me, g.type, g.food, 0, 0, tx.id); });
+      return { id: tx.id, rewards: got, noSpendRevoked: enforce(s).indexOf(me) >= 0 };
     },
     listTx: function (s, me) {
       return s.tx.slice().sort(function (a, b) { return a.date === b.date ? (a.id < b.id ? 1 : -1) : (a.date < b.date ? 1 : -1); })
@@ -141,7 +158,7 @@
     editTx: function (s, me, q) {
       var r = s.tx.filter(function (x) { return x.id === q.id; })[0];
       if (!r || r.person !== me) throw new Error('내 기록만 고칠 수 있어요.');
-      Object.assign(r, clean(q.tx)); return { ok: true };
+      Object.assign(r, clean(q.tx)); return { ok: true, noSpendRevoked: enforce(s).indexOf(me) >= 0 };
     },
     deleteTx: function (s, me, q) {
       var r = s.tx.filter(function (x) { return x.id === q.id; })[0];
@@ -156,7 +173,15 @@
       if (k <= 0) throw new Error('그릇이 비었어요. 기록하면 사료가 생겨요!');
       var sp = splitFeed(k, r.fed); log(s, me, '먹이', -k, sp.toFull, sp.toBones); return raon(s);
     },
-    noSpend: function (s, me) { var k = today() + me; if (s.flags.indexOf(k) < 0) s.flags.push(k); return { ok: true }; },
+    noSpend: function (s, me) {
+      if (nsState(s, me) === 'done') throw new Error('오늘은 이미 무지출을 선언했어요.');
+      if (countableSpend(s.tx.filter(function (r) { return r.date === today() && r.person === me; })) > 0) throw new Error('오늘은 이미 지출 기록이 있어서 무지출이 아니에요.');
+      log(s, me, '무지출', RULES.NOSPEND_FOOD); return { rewards: [{ type: '무지출', food: RULES.NOSPEND_FOOD }] };
+    },
+    checkin: function (s, me) {
+      if (s.logs.some(function (l) { return l.date === today() && l.person === me && l.type === '출석'; })) throw new Error('오늘은 이미 쓰다듬었어요.');
+      log(s, me, '출석', RULES.CHECKIN_FOOD); return { rewards: [{ type: '출석', food: RULES.CHECKIN_FOOD }] };
+    },
     note: function (s, me, q) {
       var text = String(q.text || '').trim(); if (!text) throw new Error('한마디를 적어 주세요.');
       var n = s.notes.filter(function (x) { return x.date === today() && x.person === me; })[0];

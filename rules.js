@@ -2,15 +2,15 @@
 // 숫자를 바꾸고 싶으면 이 파일의 RULES만 고치면 돼요.
 
 var RULES = {
-  FULL: 10,               // 라온이 하루 배부름 (둘이 합쳐서)
-  RECORD_FOOD: 1,         // 가계부 기록 1건당 사료
-  RECORD_MAX: 3,          // 사람마다 기록으로 받는 하루 최대 사료
-  NOTE_FOOD: 2,           // 매일 한마디
-  SAVING_FOOD: 5,         // 저축·투자 기록 1건당 사료
+  PET_NAME: '몽실이',     // 강아지 이름
+  FULL: 5,                // 하루 배부름 (둘이 합쳐서)
+  RECORD_FOOD: 2,         // 가계부 기록 (사람마다 하루 1번)
+  NOTE_FOOD: 2,           // 매일 한마디 (사람마다 하루 1번)
+  CHECKIN_FOOD: 1,        // 출석 체크: 몽실이 쓰다듬기 (사람마다 하루 1번)
+  NOSPEND_FOOD: 7,        // 오늘 무지출 선언 (바로 지급, 그날 지출을 기록하면 회수)
+  SAVING_FOOD: 5,         // 보너스: 저축·투자 기록 1건당
   SAVING_MIN: 10000,      // 저축으로 인정하는 최소 금액
-  NOSPEND_LIMIT: 10000,   // 하루 지출 이 금액 이하면 보너스
-  NOSPEND_BONES: 10,      // 보너스 뼈다귀
-  EXCLUDED: ['사업 경비', '주거·관리비', '통신', '구독', '보험', '세금·공과금'],
+  EXCLUDED: ['사업 경비', '주거·관리비', '통신', '구독', '보험', '세금·공과금'],  // 무지출을 깨지 않는 지출
   MILESTONES: [25, 50, 75, 100],
   PEOPLE: ['초연', '유민']
 };
@@ -24,7 +24,7 @@ var ITEMS = [
   { id: 'beanie',  name: '털모자',        slot: 'head',  price: 100 },
   { id: 'stripe',  name: '줄무늬 티셔츠', slot: 'body',  price: 120 },
   { id: 'bone',    name: '왕뼈다귀 인형', slot: 'toy',   price: 150 },
-  { id: 'house',   name: '라온이 집',     slot: 'bg',    price: 200 },
+  { id: 'house',   name: '몽실이 집',     slot: 'bg',    price: 200 },
   { id: 'padding', name: '노란 패딩',     slot: 'body',  goal: '비상금',   pct: 25 },
   { id: 'crown',   name: '작은 왕관',     slot: 'head',  goal: '비상금',   pct: 50 },
   { id: 'cape',    name: '별 망토',       slot: 'body',  goal: '비상금',   pct: 75 },
@@ -48,18 +48,18 @@ function levelFor(totalBones) {
   return lv;
 }
 function stageFor(level) { return level >= 10 ? 'adult' : level >= 5 ? 'teen' : 'baby'; }
-function stageName(stage) { return { baby: '아기 라온', teen: '청소년 라온', adult: '라온' }[stage]; }
+function stageName(stage) { return { baby: '아기 ', teen: '청소년 ', adult: '' }[stage] + RULES.PET_NAME; }
 
 // ---------- 사료 보상 ----------
-// counts: 오늘 이 사람이 이미 받은 기록 사료 개수
-function txRewards(tx, recordFoodToday) {
+// recordDoneToday: 오늘 이 사람이 이미 기록 사료를 받았는지
+function txRewards(tx, recordDoneToday) {
   var out = [];
-  if (recordFoodToday < RULES.RECORD_MAX) out.push({ type: '기록', food: RULES.RECORD_FOOD });
+  if (!recordDoneToday) out.push({ type: '기록', food: RULES.RECORD_FOOD });
   if (tx.kind === '저축·투자' && Number(tx.amount) >= RULES.SAVING_MIN) out.push({ type: '저축', food: RULES.SAVING_FOOD });
   return out;
 }
 
-// 하루 지출(보너스 계산용): 제외 카테고리를 빼고 '지출'만
+// 무지출 판정용 지출: 제외 카테고리를 빼고 '지출'만
 function countableSpend(rows) {
   var s = 0;
   for (var i = 0; i < rows.length; i++) {
@@ -67,9 +67,6 @@ function countableSpend(rows) {
     if (r.kind === '지출' && RULES.EXCLUDED.indexOf(r.category) < 0) s += Number(r.amount) || 0;
   }
   return s;
-}
-function nospendEligible(spend, hasRecord, noSpendPressed) {
-  return spend <= RULES.NOSPEND_LIMIT && (hasRecord || noSpendPressed);
 }
 
 // 먹이 n개를 줄 때: 배부름을 먼저 채우고, 넘치면 뼈다귀 저금통으로
