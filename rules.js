@@ -1,0 +1,224 @@
+// ===== 민초 가계부 — 공용 규칙 (서버 Apps Script와 앱 화면이 같은 내용을 씀) =====
+// 숫자를 바꾸고 싶으면 이 파일의 RULES만 고치면 돼요.
+
+var RULES = {
+  FULL: 10,               // 라온이 하루 배부름 (둘이 합쳐서)
+  RECORD_FOOD: 1,         // 가계부 기록 1건당 사료
+  RECORD_MAX: 3,          // 사람마다 기록으로 받는 하루 최대 사료
+  NOTE_FOOD: 2,           // 매일 한마디
+  SAVING_FOOD: 5,         // 저축·투자 기록 1건당 사료
+  SAVING_MIN: 10000,      // 저축으로 인정하는 최소 금액
+  NOSPEND_LIMIT: 10000,   // 하루 지출 이 금액 이하면 보너스
+  NOSPEND_BONES: 10,      // 보너스 뼈다귀
+  EXCLUDED: ['사업 경비', '주거·관리비', '통신', '구독', '보험', '세금·공과금'],
+  MILESTONES: [25, 50, 75, 100],
+  PEOPLE: ['초연', '유민']
+};
+
+// 상점·특별 아이템. slot: head(머리) neck(목) body(옷) toy(장난감) floor(바닥) bg(배경)
+var ITEMS = [
+  { id: 'ribbon',  name: '빨간 리본',     slot: 'head',  price: 30 },
+  { id: 'ball',    name: '공 장난감',     slot: 'toy',   price: 40 },
+  { id: 'bandana', name: '체크 스카프',   slot: 'neck',  price: 50 },
+  { id: 'cushion', name: '폭신 방석',     slot: 'floor', price: 80 },
+  { id: 'beanie',  name: '털모자',        slot: 'head',  price: 100 },
+  { id: 'stripe',  name: '줄무늬 티셔츠', slot: 'body',  price: 120 },
+  { id: 'bone',    name: '왕뼈다귀 인형', slot: 'toy',   price: 150 },
+  { id: 'house',   name: '라온이 집',     slot: 'bg',    price: 200 },
+  { id: 'padding', name: '노란 패딩',     slot: 'body',  goal: '비상금',   pct: 25 },
+  { id: 'crown',   name: '작은 왕관',     slot: 'head',  goal: '비상금',   pct: 50 },
+  { id: 'cape',    name: '별 망토',       slot: 'body',  goal: '비상금',   pct: 75 },
+  { id: 'medal',   name: '비상금 금메달', slot: 'neck',  goal: '비상금',   pct: 100 },
+  { id: 'bowtie',  name: '나비넥타이',    slot: 'neck',  goal: '결혼자금', pct: 25 },
+  { id: 'flower',  name: '꽃 화관',       slot: 'head',  goal: '결혼자금', pct: 50 },
+  { id: 'veil',    name: '웨딩 베일',     slot: 'head',  goal: '결혼자금', pct: 75 },
+  { id: 'tux',     name: '턱시도',        slot: 'body',  goal: '결혼자금', pct: 100 },
+  { id: 'pot',     name: '꽃 화분',       slot: 'floor', goal: '청약',     pct: 25 },
+  { id: 'window',  name: '햇살 창문',     slot: 'bg',    goal: '청약',     pct: 50 },
+  { id: 'brick',   name: '벽돌집',        slot: 'bg',    goal: '청약',     pct: 75 },
+  { id: 'key',     name: '열쇠 목걸이',   slot: 'neck',  goal: '청약',     pct: 100 }
+];
+
+// ---------- 레벨 ----------
+// 레벨 L이 되는 데 필요한 누적 뼈다귀: 0, 20, 50, 90, 140, 200 ... (5·(L−1)·(L+2))
+function levelThreshold(level) { return 5 * (level - 1) * (level + 2); }
+function levelFor(totalBones) {
+  var lv = 1;
+  while (levelThreshold(lv + 1) <= totalBones) lv++;
+  return lv;
+}
+function stageFor(level) { return level >= 10 ? 'adult' : level >= 5 ? 'teen' : 'baby'; }
+function stageName(stage) { return { baby: '아기 라온', teen: '청소년 라온', adult: '라온' }[stage]; }
+
+// ---------- 사료 보상 ----------
+// counts: 오늘 이 사람이 이미 받은 기록 사료 개수
+function txRewards(tx, recordFoodToday) {
+  var out = [];
+  if (recordFoodToday < RULES.RECORD_MAX) out.push({ type: '기록', food: RULES.RECORD_FOOD });
+  if (tx.kind === '저축·투자' && Number(tx.amount) >= RULES.SAVING_MIN) out.push({ type: '저축', food: RULES.SAVING_FOOD });
+  return out;
+}
+
+// 하루 지출(보너스 계산용): 제외 카테고리를 빼고 '지출'만
+function countableSpend(rows) {
+  var s = 0;
+  for (var i = 0; i < rows.length; i++) {
+    var r = rows[i];
+    if (r.kind === '지출' && RULES.EXCLUDED.indexOf(r.category) < 0) s += Number(r.amount) || 0;
+  }
+  return s;
+}
+function nospendEligible(spend, hasRecord, noSpendPressed) {
+  return spend <= RULES.NOSPEND_LIMIT && (hasRecord || noSpendPressed);
+}
+
+// 먹이 n개를 줄 때: 배부름을 먼저 채우고, 넘치면 뼈다귀 저금통으로
+function splitFeed(n, fedToday) {
+  var room = Math.max(0, RULES.FULL - fedToday);
+  var toFull = Math.min(n, room);
+  return { toFull: toFull, toBones: n - toFull };
+}
+
+// 표정: 오늘 배부르면 full, 아니면 오늘 포함 연속 배고픈 날 수로
+function moodFor(fedToday, prevHungryStreak) {
+  if (fedToday >= RULES.FULL) return 'full';
+  return prevHungryStreak + 1 >= 2 ? 'sad' : 'hungry';
+}
+
+// 목표 진행률 → 열린 특별 아이템
+function goalPct(current, target) {
+  if (!target || target <= 0) return null;
+  return Math.max(0, Math.min(100, Math.floor(current / target * 100)));
+}
+function unlockedSpecials(goalPcts) { // goalPcts: {비상금: 12, 결혼자금: null, 청약: 30}
+  return ITEMS.filter(function (it) {
+    return it.goal && goalPcts[it.goal] != null && goalPcts[it.goal] >= it.pct;
+  }).map(function (it) { return it.id; });
+}
+
+// ---------- 한 줄 입력 해석 ----------
+// "택시 탔어 8000", "어제 점심 1.2만", "12/15 비상금 30만 넣었어"
+function pad2(n) { return (n < 10 ? '0' : '') + n; }
+function addDays(dateStr, d) {
+  var p = dateStr.split('-');
+  var dt = new Date(Date.UTC(+p[0], +p[1] - 1, +p[2] + d));
+  return dt.getUTCFullYear() + '-' + pad2(dt.getUTCMonth() + 1) + '-' + pad2(dt.getUTCDate());
+}
+
+function parseAmountToken(tok) {
+  // 12000 / 12,000 / 12000원 / 1.2만 / 3만5천 / 5천 / 30만원
+  var t = tok.replace(/,/g, '').replace(/원$/, '');
+  var m = t.match(/^(\d+(?:\.\d+)?)만(?:(\d+)천)?$/);
+  if (m) return Math.round(parseFloat(m[1]) * 10000 + (m[2] ? +m[2] * 1000 : 0));
+  m = t.match(/^(\d+(?:\.\d+)?)천$/);
+  if (m) return Math.round(parseFloat(m[1]) * 1000);
+  m = t.match(/^\d+$/);
+  if (m) return +t;
+  return null;
+}
+
+function parseEntry(text, todayStr) {
+  var s = ' ' + String(text || '').trim() + ' ';
+  var date = todayStr;
+  var dm;
+  if (/\s(그저께|그제|엊그제)\s/.test(s)) { date = addDays(todayStr, -2); s = s.replace(/\s(그저께|그제|엊그제)\s/, ' '); }
+  else if (/\s어제\s/.test(s)) { date = addDays(todayStr, -1); s = s.replace(/\s어제\s/, ' '); }
+  else if (/\s오늘\s/.test(s)) { s = s.replace(/\s오늘\s/, ' '); }
+  if ((dm = s.match(/\s(\d{1,2})\s*[\/.]\s*(\d{1,2})\s/)) || (dm = s.match(/\s(\d{1,2})월\s*(\d{1,2})일\s/))) {
+    var y = +todayStr.slice(0, 4), mo = +dm[1], d = +dm[2];
+    if (mo >= 1 && mo <= 12 && d >= 1 && d <= 31) {
+      var cand = y + '-' + pad2(mo) + '-' + pad2(d);
+      if (cand > todayStr) cand = (y - 1) + '-' + pad2(mo) + '-' + pad2(d);
+      date = cand;
+      s = s.replace(dm[0], ' ');
+    }
+  }
+  // 금액: 맨 마지막에 나오는 금액 모양 토큰
+  var toks = s.trim().split(/\s+/), amount = null, idx = -1;
+  for (var i = toks.length - 1; i >= 0; i--) {
+    var a = parseAmountToken(toks[i]);
+    if (a != null && a > 0) { amount = a; idx = i; break; }
+  }
+  if (idx >= 0) toks.splice(idx, 1);
+  var content = toks.join(' ')
+    .replace(/\s*(먹었어|먹음|마셨어|탔어|샀어|삼|했어|함|썼어|씀|냈어|결제했어|결제함|넣었어|넣음|보냈어|이체했어|입금했어|받았어|들어왔어|들어옴|나갔어)\s*$/, '')
+    .trim();
+  return { date: date, amount: amount, content: content };
+}
+
+// ---------- 키워드 분류 ----------
+var KEYWORDS = [
+  // [구분, 카테고리, 키워드들]
+  ['저축·투자', '비상금', ['비상금', '커플통장']],
+  ['저축·투자', '청약', ['청약']],
+  ['저축·투자', '적금', ['적금']],
+  ['저축·투자', '결혼자금', ['결혼자금']],
+  ['저축·투자', '연금·노란우산', ['연금', '노란우산', 'irp', 'IRP']],
+  ['저축·투자', '투자 입금', ['isa', 'ISA', '증권', '투자금', 'CMA', 'cma', 'MMF', 'mmf']],
+  ['수입', '급여', ['월급', '급여', '상여', '보너스']],
+  ['수입', '사업 매출', ['정산', '매출', '스마트스토어', '스토어', '플리마켓', '초키니팅 입금']],
+  ['수입', '인턴 수입', ['인턴', '위안']],
+  ['수입', '이자·배당', ['이자', '배당']],
+  ['수입', '받은 돈', ['용돈 받', '받은 돈', '받았']],
+  ['지출', '사업 경비', ['택배', '실', '원사', '부자재', '포장', '광고', '수수료', '초키니팅']],
+  ['지출', '카페·간식', ['커피', '카페', '라떼', '아메리카노', '스타벅스', '메가', '컴포즈', '빽다방', '디저트', '케이크', '빵', '아이스크림', '간식', '과자', '음료', '코코아', '뚜레쥬르', '파리바게뜨', '요아정', '탕후루']],
+  ['지출', '식비', ['점심', '저녁', '아침', '야식', '밥', '식당', '배달', '배민', '요기요', '쿠팡이츠', '장보기', '마트', '편의점', '치킨', '피자', '마라탕', '국밥', '해장국', '떡볶이', '김밥', '라면', '고기', '회', '초밥', '버거', '햄버거', '칼국수', '샐러드', '도시락']],
+  ['지출', '교통', ['택시', '버스', '지하철', '기차', 'ktx', 'KTX', 'SRT', '주유', '기름', '톨게이트', '주차', '교통', '따릉이', '카카오T']],
+  ['지출', '주거·관리비', ['관리비', '월세', '전기', '가스', '수도']],
+  ['지출', '통신', ['통신', '휴대폰', '핸드폰', '인터넷 요금', '알뜰폰']],
+  ['지출', '생활용품', ['생필품', '세제', '휴지', '샴푸', '다이소', '생리대', '치약', '물티슈']],
+  ['지출', '의류·미용', ['옷', '신발', '미용실', '헤어', '네일', '화장품', '올리브영', '무신사', '유니클로']],
+  ['지출', '문화·여가', ['영화', '공연', '전시', '요가', '헬스', 'pt', 'PT', '노래방', '게임', '취미', '책방', '뱃지']],
+  ['지출', '데이트', ['데이트']],
+  ['지출', '의료·건강', ['병원', '약국', '약값', '치과', '한의원', '진료', '영양제']],
+  ['지출', '경조사·선물', ['선물', '축의금', '조의금', '부조', '생일', '용돈 드']],
+  ['지출', '교육·자기계발', ['책', '강의', '인강', '학원', '수강', '교재']],
+  ['지출', '구독', ['구독', '넷플릭스', '유튜브 프리미엄', '쿠팡 와우', '멜론', '스포티파이', '티빙', '디즈니']],
+  ['지출', '보험', ['보험']],
+  ['지출', '결혼 준비', ['웨딩', '예식', '스드메', '청첩장', '예물', '혼수']],
+  ['지출', '여행', ['여행', '숙소', '호텔', '항공', '비행기', '에어비앤비', '펜션']],
+  ['지출', '세금·공과금', ['세금', '부가세', '종소세', '종합소득세', '건강보험', '건보', '국민연금', '과태료']],
+  ['지출', '기타 지출', ['라온', '강아지', '동물병원', '애견', '펫']]
+];
+
+function classifyByKeywords(content) {
+  var c = String(content || '');
+  var best = null, bestLen = 0;
+  for (var i = 0; i < KEYWORDS.length; i++) {
+    var words = KEYWORDS[i][2];
+    for (var j = 0; j < words.length; j++) {
+      var w = words[j];
+      if (w.length < 1) continue;
+      // 한 글자 키워드('실','회','옷','책','밥')는 단어 전체가 같을 때만
+      var hit = w.length === 1 ? (' ' + c + ' ').indexOf(' ' + w + ' ') >= 0 : c.indexOf(w) >= 0;
+      if (hit && w.length > bestLen) { best = KEYWORDS[i]; bestLen = w.length; }
+    }
+  }
+  return best ? { kind: best[0], category: best[1] } : null;
+}
+
+// 지난 기록에서 같은 내용을 찾아 가장 많이 쓴 카테고리
+function classifyByHistory(content, history) { // history: [{content, kind, category}]
+  var c = String(content || '').trim();
+  if (!c) return null;
+  var tally = {};
+  for (var i = 0; i < history.length; i++) {
+    var h = history[i];
+    var hc = String(h.content || '').trim();
+    if (!hc) continue;
+    var core = c.split(/\s+/)[0];
+    if (hc === c || (core.length >= 2 && hc.indexOf(core) >= 0)) {
+      var k = h.kind + '|' + h.category;
+      tally[k] = (tally[k] || 0) + (hc === c ? 3 : 1);
+    }
+  }
+  var bestK = null, bestN = 0;
+  for (var key in tally) if (tally[key] > bestN) { bestK = key; bestN = tally[key]; }
+  if (!bestK) return null;
+  var p = bestK.split('|');
+  return { kind: p[0], category: p[1] };
+}
+
+function fmtWon(n) {
+  return String(Math.round(Number(n) || 0)).replace(/\B(?=(\d{3})+(?!\d))/g, ',') + '원';
+}
