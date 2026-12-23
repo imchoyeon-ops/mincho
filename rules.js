@@ -13,6 +13,8 @@ var RULES = {
   STREAK_EVERY: 7,        // 연속 배부름 N일마다
   STREAK_BONES: 20,       // 뼈다귀 보상
   EXCLUDED: ['사업 경비', '주거·관리비', '통신', '구독', '보험', '세금·공과금'],  // 무지출을 깨지 않는 지출
+  BIZ_INCOME: ['사업 매출'],   // 초키니팅 매출 (생활비와 따로 계산)
+  BIZ_COST: ['사업 경비'],     // 초키니팅 경비
   MILESTONES: [25, 50, 75, 100],
   PEOPLE: ['초연', '유민']
 };
@@ -26,7 +28,7 @@ var ITEMS = [
   { id: 'beanie',  name: '털모자',        slot: 'head',  price: 100 },
   { id: 'stripe',  name: '줄무늬 티셔츠', slot: 'body',  price: 120 },
   { id: 'bone',    name: '왕뼈다귀 인형', slot: 'toy',   price: 150 },
-  { id: 'house',   name: '최뭉치 집',     slot: 'bg',    price: 200 },
+  { id: 'house',   name: '{pet} 집',     slot: 'bg',    price: 200 },
   { id: 'padding', name: '노란 패딩',     slot: 'body',  goal: '비상금',   pct: 25 },
   { id: 'crown',   name: '작은 왕관',     slot: 'head',  goal: '비상금',   pct: 50 },
   { id: 'cape',    name: '별 망토',       slot: 'body',  goal: '비상금',   pct: 75 },
@@ -50,6 +52,12 @@ function levelFor(totalBones) {
   return lv;
 }
 function stageFor(level) { return level >= 10 ? 'adult' : level >= 5 ? 'teen' : 'baby'; }
+// 이름 뒤 조사: josa('최뭉치','이','가') → '최뭉치가'
+function josa(w, a, b) {
+  var c = String(w).charCodeAt(String(w).length - 1);
+  return w + (c >= 0xAC00 && c <= 0xD7A3 && (c - 0xAC00) % 28 ? a : b);
+}
+function itemName(it) { return it.name.replace('{pet}', RULES.PET_NAME); }
 function stageName(stage) { return { baby: '아기 ', teen: '청소년 ', adult: '' }[stage] + RULES.PET_NAME; }
 
 // ---------- 사료 보상 ----------
@@ -61,11 +69,16 @@ function txRewards(tx, recordDoneToday) {
   return out;
 }
 
+function isBiz(tx) { return (tx.kind === '지출' && RULES.BIZ_COST.indexOf(tx.category) >= 0) || (tx.kind === '수입' && RULES.BIZ_INCOME.indexOf(tx.category) >= 0); }
+// 같이 쓴 돈: I열 표시가 있으면 그대로, 없으면 메모·내용의 말로 짐작
+function guessShared(text) { return /같이|2인|둘이|커플|데이트|(초연|유민)(이랑|랑|이하고|하고|이와)/.test(String(text || '')) || (/초연/.test(text || '') && /유민/.test(text || '')); }
+
 // 무지출 판정용 지출: 제외 카테고리를 빼고 '지출'만
 function countableSpend(rows) {
   var s = 0;
   for (var i = 0; i < rows.length; i++) {
     var r = rows[i];
+    if (r.auto) continue;   // 매달 자동 기록은 무지출을 깨지 않아요
     if (r.kind === '지출' && RULES.EXCLUDED.indexOf(r.category) < 0) s += Number(r.amount) || 0;
   }
   return s;
@@ -106,9 +119,9 @@ function addDays(dateStr, d) {
 
 function parseAmountToken(tok) {
   // 12000 / 12,000 / 12000원 / 1.2만 / 3만5천 / 5천 / 30만원
-  var t = tok.replace(/,/g, '').replace(/원$/, '');
-  var m = t.match(/^(\d+(?:\.\d+)?)만(?:(\d+)천)?$/);
-  if (m) return Math.round(parseFloat(m[1]) * 10000 + (m[2] ? +m[2] * 1000 : 0));
+  var t = String(tok).replace(/[,\s]/g, '').replace(/원$/, '');
+  var m = t.match(/^(\d+(?:\.\d+)?)만(?:(\d+(?:\.\d+)?)천|(\d{1,4}))?$/);
+  if (m) return Math.round(parseFloat(m[1]) * 10000 + (m[2] ? parseFloat(m[2]) * 1000 : 0) + (m[3] ? +m[3] : 0));
   m = t.match(/^(\d+(?:\.\d+)?)천$/);
   if (m) return Math.round(parseFloat(m[1]) * 1000);
   m = t.match(/^\d+$/);
@@ -118,6 +131,8 @@ function parseAmountToken(tok) {
 
 function parseEntry(text, todayStr) {
   var s = ' ' + String(text || '').trim() + ' ';
+  // '3만 5천원', '3만 5000원'처럼 띄어 쓴 금액은 붙여요
+  s = s.replace(/(\d만)\s+(\d+(?:\.\d+)?천원?|\d{4}원?|\d,\d{3}원?)(?=\s)/g, '$1$2');
   var date = todayStr;
   var dm;
   if (/\s(그저께|그제|엊그제)\s/.test(s)) { date = addDays(todayStr, -2); s = s.replace(/\s(그저께|그제|엊그제)\s/, ' '); }
@@ -139,10 +154,54 @@ function parseEntry(text, todayStr) {
     if (a != null && a > 0) { amount = a; idx = i; break; }
   }
   if (idx >= 0) toks.splice(idx, 1);
+  else {   // '여행경비32만원'처럼 붙여 쓴 금액 (단위가 있을 때만)
+    for (var j = toks.length - 1; j >= 0; j--) {
+      var gm = toks[j].match(/^(.*?[^\d.,])(\d[\d,.]*(?:만(?:\d+천)?원?|천원?|원))$/);
+      var ga = gm ? parseAmountToken(gm[2]) : null;
+      if (ga) { amount = ga; toks[j] = gm[1]; break; }
+    }
+  }
   var content = toks.join(' ')
     .replace(/\s*(먹었어|먹음|마셨어|탔어|샀어|삼|했어|함|썼어|씀|냈어|결제했어|결제함|넣었어|넣음|보냈어|이체했어|입금했어|받았어|들어왔어|들어옴|나갔어)\s*$/, '')
     .trim();
   return { date: date, amount: amount, content: content };
+}
+
+// 여러 개를 한 번에: '택배비 3090, 커피 4500' → 두 줄 (모든 조각에 금액이 있을 때만)
+function splitEntries(text) {
+  var parts = String(text || '').split(/\n|,\s+|\s\+\s/).map(function (x) { return x.trim(); }).filter(Boolean);
+  if (parts.length < 2) return [String(text || '').trim()];
+  return parts.every(function (x) { return parseEntry(x, '2026-01-01').amount; }) ? parts : [String(text || '').trim()];
+}
+
+// 카드 결제 문자 → {date, amount, content, cancel}. 결제 문자가 아니면 null
+function parseCardSms(text, todayStr) {
+  var t = ' ' + String(text || '').replace(/\[?Web발신\]?/gi, ' ').replace(/\r/g, '') + ' ';
+  if (!/승인|결제|사용|취소|출금/.test(t)) return null;
+  var cancel = /취소/.test(t);
+  t = t.replace(/(누적|잔액|한도|이용가능|잔여)[^\n]*?[\d,]+\s*원?/g, ' ');
+  var am = t.match(/(\d[\d,]*)\s*원/);
+  if (!am) return null;
+  var amount = +am[1].replace(/,/g, '');
+  if (!(amount > 0)) return null;
+  t = t.replace(am[0], ' \n ');
+  var date = todayStr, dm = t.match(/(\d{1,2})[\/.\-월]\s?(\d{1,2})일?/);
+  if (dm && +dm[1] >= 1 && +dm[1] <= 12 && +dm[2] >= 1 && +dm[2] <= 31) {
+    var y = +todayStr.slice(0, 4);
+    date = y + '-' + pad2(+dm[1]) + '-' + pad2(+dm[2]);
+    if (date > todayStr) date = (y - 1) + date.slice(4);
+    t = t.replace(dm[0], ' ');
+  }
+  t = t.replace(/\d{1,2}:\d{2}(:\d{2})?/g, ' \n ')
+    .replace(/\(?(일시불|체크|신용|\d+\s?개월|할부)\)?/g, ' ')
+    .replace(/(삼성|신한|현대|롯데|국민|KB|우리|하나|NH|농협|BC|비씨|씨티|카카오|토스)[가-힣A-Za-z]*\s*\(?\d{3,4}\)?/g, ' \n ')
+    .replace(/[가-힣A-Za-z]*(카드|은행|뱅크|페이)\s*(\([^)]*\)|\[[^\]]*\]|\d{3,4})?/g, ' \n ')
+    .replace(/[가-힣]\*+[가-힣]?\s*(\(\d+\))?님?/g, ' ')
+    .replace(/(결제|승인|사용|출금|이용)?\s*(취소)?\s*(승인|완료|내역|안내|되었습니다|하였습니다)/g, ' ')
+    .replace(/(승인|결제|사용|취소|출금|고객)(?=[\s\])]|$)/g, ' ')
+    .replace(/[\[\]()<>:*]/g, ' ');
+  var lines = t.split('\n').map(function (x) { return x.replace(/\s+/g, ' ').trim(); }).filter(function (x) { return /[가-힣A-Za-z]{2,}/.test(x); });
+  return { date: date, amount: amount, content: (lines[lines.length - 1] || '카드 결제').slice(0, 60), cancel: cancel };
 }
 
 // ---------- 키워드 분류 ----------
@@ -158,11 +217,12 @@ var KEYWORDS = [
   ['수입', '사업 매출', ['정산', '매출', '스마트스토어', '스토어', '플리마켓', '초키니팅 입금']],
   ['수입', '인턴 수입', ['인턴', '위안']],
   ['수입', '이자·배당', ['이자', '배당']],
+  ['수입', '기타 수입', ['환불', '환급', '당근 판매', '중고 판매', '캐시백']],
   ['수입', '받은 돈', ['용돈 받', '받은 돈', '받았']],
-  ['지출', '사업 경비', ['택배', '실', '원사', '부자재', '포장', '광고', '수수료', '초키니팅']],
+  ['지출', '사업 경비', ['스마트스토어 광고', '스마트스토어 수수료', '스토어 광고', '스토어 수수료', '택배', '실', '원사', '부자재', '포장', '광고', '수수료', '초키니팅']],
   ['지출', '카페·간식', ['커피', '카페', '라떼', '아메리카노', '스타벅스', '메가', '컴포즈', '빽다방', '디저트', '케이크', '빵', '아이스크림', '간식', '과자', '음료', '코코아', '뚜레쥬르', '파리바게뜨', '요아정', '탕후루']],
-  ['지출', '식비', ['점심', '저녁', '아침', '야식', '밥', '식당', '배달', '배민', '요기요', '쿠팡이츠', '장보기', '마트', '편의점', '치킨', '피자', '마라탕', '국밥', '해장국', '떡볶이', '김밥', '라면', '고기', '회', '초밥', '버거', '햄버거', '칼국수', '샐러드', '도시락']],
-  ['지출', '교통', ['택시', '버스', '지하철', '기차', 'ktx', 'KTX', 'SRT', '주유', '기름', '톨게이트', '주차', '교통', '따릉이', '카카오T']],
+  ['지출', '식비', ['회식', '외식', '맥날', '맥도날드', '점심', '저녁', '아침', '야식', '밥', '식당', '배달', '배민', '요기요', '쿠팡이츠', '장보기', '마트', '편의점', '치킨', '피자', '마라탕', '국밥', '해장국', '떡볶이', '김밥', '라면', '고기', '회', '초밥', '버거', '햄버거', '칼국수', '샐러드', '도시락']],
+  ['지출', '교통', ['쏘카', '수리비', '정비', '세차', '렌트', '통행료', '하이패스', '택시', '버스', '지하철', '기차', 'ktx', 'KTX', 'SRT', '주유', '기름', '톨게이트', '주차', '교통', '따릉이', '카카오T']],
   ['지출', '주거·관리비', ['관리비', '월세', '전기', '가스', '수도']],
   ['지출', '통신', ['통신', '휴대폰', '핸드폰', '인터넷 요금', '알뜰폰']],
   ['지출', '생활용품', ['생필품', '세제', '휴지', '샴푸', '다이소', '생리대', '치약', '물티슈']],
@@ -196,20 +256,28 @@ function classifyByKeywords(content) {
   return best ? { kind: best[0], category: best[1] } : null;
 }
 
-// 지난 기록에서 같은 내용을 찾아 가장 많이 쓴 카테고리
+// 지난 기록에서 비슷한 내용을 찾아 가장 많이 쓴 카테고리.
+// 사람 이름은 빼고, 뜻이 있는 단어가 절반 이상 겹칠 때만 같은 종류로 봐요.
+function contentTokens(c) {
+  return String(c || '').trim().split(/[\s()·,\/]+/).map(function (w) {
+    RULES.PEOPLE.forEach(function (p) { w = w.replace(new RegExp(p + '(이랑|이가|이|랑|가|의|은|는|꺼)?', 'g'), ''); });
+    return w;
+  }).filter(function (w) { return w.length >= 2 && !/^[\d,.]+(원|만|천)?$/.test(w); });
+}
 function classifyByHistory(content, history) { // history: [{content, kind, category}]
   var c = String(content || '').trim();
   if (!c) return null;
-  var tally = {};
+  var toks = contentTokens(c), tally = {};
   for (var i = 0; i < history.length; i++) {
-    var h = history[i];
-    var hc = String(h.content || '').trim();
+    var h = history[i], hc = String(h.content || '').trim();
     if (!hc) continue;
-    var core = c.split(/\s+/)[0];
-    if (hc === c || (core.length >= 2 && hc.indexOf(core) >= 0)) {
-      var k = h.kind + '|' + h.category;
-      tally[k] = (tally[k] || 0) + (hc === c ? 3 : 1);
+    var w = 0;
+    if (hc === c) w = 3;
+    else if (toks.length) {
+      var hit = toks.filter(function (t) { return hc.indexOf(t) >= 0; }).length;
+      if (hit && hit * 2 >= toks.length) w = 1;
     }
+    if (w) { var k = h.kind + '|' + h.category; tally[k] = (tally[k] || 0) + w; }
   }
   var bestK = null, bestN = 0;
   for (var key in tally) if (tally[key] > bestN) { bestK = key; bestN = tally[key]; }
