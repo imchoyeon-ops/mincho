@@ -1,6 +1,6 @@
 // 체험 모드: 서버 없이 가짜 데이터로 똑같이 움직여요 (이 폰에만 저장).
 (function (global) {
-  var KEY = 'mincho_demo_state_v8';
+  var KEY = 'mincho_demo_state_v10';
   function today() {
     var d = new Date();
     return d.getFullYear() + '-' + pad2(d.getMonth() + 1) + '-' + pad2(d.getDate());
@@ -49,6 +49,7 @@
           { person: '초연', income: 1500000, spend: 720000, saving: 400000, top: '식비 25만' },
           { person: '유민', income: 2500000, spend: 980000, saving: 700000, top: '여행 30만' }], assetChange: 980000 }],
       settings: { evening: true, note: true },
+      pockets: [{ id: 'pk1', name: '제주 여행', target: 600000, due: addDays(t, 120).slice(0, 7), closed: false }], plan: [], stamps: {}, gap: null,
       items: [], recurring: [{ id: 'm1', person: '초연', kind: '저축·투자', category: '청약', content: '청약 납입', amount: 250000, day: 12, shared: false }],
       budget: { total: 1200000, cats: { '식비': 300000, '카페·간식': 60000 } }, rules: {},
       inbox: [{ id: 's1', person: '초연', date: t, content: '메가커피 강남', amount: 4500, kind: '지출', category: '카페·간식', cancel: false }],
@@ -56,11 +57,9 @@
         { name: '결혼자금', target: 0, cat: '결혼자금', item: '결혼자금', base: 0, baseDate: addDays(t, -7) },
         { name: '청약', target: 20000000, cat: '청약', item: '청약', base: 5000000, baseDate: addDays(t, -7) }],
       assets: [
-        { row: 5, person: '초연', item: '입출금', org: '은행', amount: 500000, memo: '' },
-        { row: 6, person: '초연', item: '청약', org: '청약통장', amount: 3000000, memo: '' },
-        { row: 7, person: '유민', item: '입출금', org: '은행', amount: 800000, memo: '' },
-        { row: 8, person: '유민', item: '청약', org: '청약통장', amount: 2000000, memo: '' },
-        { row: 9, person: '공동', item: '비상금', org: '커플통장', amount: 2200000, memo: '' }],
+        { person: '초연', item: '현금', amount: 500000 }, { person: '초연', item: '청약', amount: 3000000 }, { person: '초연', item: '투자', amount: 1200000 },
+        { person: '유민', item: '현금', amount: 800000 }, { person: '유민', item: '적금', amount: 500000 }, { person: '유민', item: '청약', amount: 2000000 }, { person: '유민', item: '투자', amount: 900000 },
+        { person: '공동', item: '비상금', amount: 2200000 }],
       baseDate: addDays(t, -7),
       trend: [{ date: addDays(t, -40), total: 7900000 }, { date: addDays(t, -10), total: 8350000 }]
     };
@@ -96,7 +95,7 @@
   }
   function goals(s) {
     return s.goals.map(function (g) {
-      var cur = g.base + s.tx.filter(function (r) { return r.kind === '저축·투자' && r.category === g.cat && r.date > g.baseDate; })
+      var cur = g.base + s.tx.filter(function (r) { return r.kind === '저축·투자' && r.category === g.cat && (r.date > g.baseDate || r.after); })
         .reduce(function (a, r) { return a + r.amount; }, 0);
       var per = s.tx.filter(function (r) { return r.kind === '저축·투자' && r.category === g.cat; }).reduce(function (a, r) { return a + r.amount; }, 0);
       var left = g.target - cur, d = today(), months = g.due ? Math.max(1, (+g.due.slice(0, 4) - +d.slice(0, 4)) * 12 + (+g.due.slice(5, 7) - +d.slice(5, 7))) : 0;
@@ -105,11 +104,26 @@
     });
   }
   function pcts(gs) { var o = {}; gs.forEach(function (g) { o[g.name] = g.pct; }); return o; }
+  function flow(s) { return pocketFlow((s.oldTx || []).concat(s.tx).filter(function (r) { return r.pocket; })); }
+  function pockets(s) {
+    var f = flow(s).by, d = today();
+    return s.pockets.map(function (p) {
+      var x = f[p.id] || { saved: 0, spent: 0, refund: 0, left: 0 }, lack = Math.max(0, p.target - x.saved);
+      var m = p.due ? Math.max(1, (+p.due.slice(0, 4) - +d.slice(0, 4)) * 12 + (+p.due.slice(5, 7) - +d.slice(5, 7))) : 0;
+      return Object.assign({}, p, x, { need: !p.closed && m && lack ? Math.ceil(lack / m) : 0 });
+    });
+  }
+  function plan(s) {
+    return { start: s.start, items: planProgress(s.plan.map(function (i) { var p = s.pockets.filter(function (x) { return x.id === i.pocket; })[0]; return Object.assign({}, i, { label: p ? p.name : i.category }); }), s.tx), stamps: { 초연: !!s.stamps.초연, 유민: !!s.stamps.유민 } };
+  }
   function totals(s) {
     var o = { 초연: 0, 유민: 0, 공동: 0 };
     s.assets.forEach(function (a) { o[a.person] += a.amount; });
-    s.tx.forEach(function (r) { if (r.date > s.baseDate && o[r.person] != null) o[r.person] += r.kind === '수입' ? r.amount : r.kind === '지출' ? -r.amount : 0; });
-    o.합계 = o.초연 + o.유민 + o.공동; return o;
+    s.tx.forEach(function (r) { if ((r.date > s.baseDate || r.after) && o[r.person] != null) o[r.person] += r.kind === '수입' ? r.amount : r.kind === '지출' ? -r.amount : 0; });
+    o.합계 = o.초연 + o.유민 + o.공동;
+    o.buckets = assetBuckets(s.assets, s.tx.filter(function (r) { return r.date > s.baseDate || r.after; }), o, flow(s).moves.filter(function (m) { return m.tx.date > s.baseDate || m.tx.after; }));
+    Object.keys(o.buckets).forEach(function (p) { o[p] = Object.keys(o.buckets[p]).reduce(function (x, k) { return x + o.buckets[p][k]; }, 0); });
+    return o;
   }
   function nsState(s, p) {
     var st = 'none';
@@ -133,7 +147,7 @@
     }) };
   }
   function clean(tx) {
-    if (!tx.amount || tx.amount <= 0) throw new Error('금액을 확인해 주세요.');
+    if (!tx.amount || (tx.amount < 0 && tx.kind !== '저축·투자')) throw new Error('금액을 확인해 주세요.');
     if (!tx.kind || !tx.category) throw new Error('카테고리를 골라 주세요.');
     if (tx.date > today()) throw new Error('미래 날짜는 기록할 수 없어요.');
     return tx;
@@ -151,6 +165,7 @@
       s.tx.forEach(function (r) {
         if (isBiz(r)) { P.biz[r.kind === '수입' ? 'income' : 'cost'] += r.amount; return; }
         if (r.kind !== '지출') return;
+        if (r.pocket) { P.pocket = (P.pocket || 0) + r.amount; return; }
         P.spend[r.person] += r.amount;
         if (r.shared) { P.shared[r.person] += r.amount; P.shared.n++; }
         var c = by[r.category] = by[r.category] || { category: r.category, total: 0, 초연: 0, 유민: 0 };
@@ -160,21 +175,36 @@
       P.budget = { total: s.budget.total, spent: P.spend.초연 + P.spend.유민, cats: Object.keys(s.budget.cats).map(function (c) { return { category: c, budget: s.budget.cats[c], spent: by[c] ? by[c].total : 0 }; }) };
       var gs = goals(s), a = totals(s), nt = {};
       s.notes.forEach(function (n) { if (n.date === t) nt[n.person] = { text: n.text, reaction: n.reaction || '', read: !!n.read }; });
-      return { ver: 8, inbox: s.inbox.filter(function (b) { return b.person === me; }), me: me, today: t, rules: RULES, banner: banner, raon: raon(s), goals: gs, unlocked: unlockedSpecials(pcts(gs)), assets: a,
+      return { ver: 10, inbox: s.inbox.filter(function (b) { return b.person === me; }), me: me, today: t, rules: RULES, banner: banner, raon: raon(s), goals: gs, unlocked: unlockedSpecials(pcts(gs)), assets: a,
         period: P,
-        trend: s.trend.concat([{ date: t, total: a.합계 }]), notesToday: nt, recap: (s.reports || [])[0] || null };
+        trend: s.trend.concat([{ date: t, total: a.합계 }]), notesToday: nt, recap: (s.reports || [])[0] || null, plan: plan(s), pockets: pockets(s), gap: s.gap };
     },
-    categories: function () { return CATS; },
+    categories: function () { return CATS.concat([{ kind: '저축·투자', category: POCKET_CAT }]); },
+    moneyDay: function (s) {
+      var c = { 초연: 0, 유민: 0 }, last = { 초연: '', 유민: '' }, has = {}, miss = [];
+      s.oldTx.concat(s.tx).forEach(function (r) { c[r.person]++; has[r.date] = 1; if (r.date > last[r.person]) last[r.person] = r.date; });
+      for (var d = addDays(today(), -20); d <= today(); d = addDays(d, 1)) if (!has[d]) miss.push(d);
+      return { start: addDays(today(), -20), end: today(), count: c, last: last, income: { 초연: { life: 0, biz: 399000 }, 유민: { life: 2500000, biz: 0 } }, missing: miss, missingN: miss.length,
+        prevPlan: planProgress([{ person: '초연', category: '비상금', pocket: '', label: '비상금', amount: 300000 }, { person: '유민', category: '비상금', pocket: '', label: '비상금', amount: 300000 }, { person: '유민', category: '청약', pocket: '', label: '청약', amount: 500000 }], s.oldTx), report: s.reports[0] };
+    },
+    savePlan: function (s, me, q) { s.plan = q.items.map(function (i) { return { person: i.person, category: i.category, pocket: i.pocket || '', amount: i.amount }; }); s.stamps = {}; return plan(s); },
+    stamp: function (s, me) { if (!s.plan.length) throw new Error('이번 달 약속을 먼저 정해 주세요.'); s.stamps = { 초연: true, 유민: true }; log(s, '함께', '재테크데이', 0, 0, DAY_BONES); return { plan: plan(s), reward: DAY_BONES }; },
+    addPocket: function (s, me, q) { s.pockets.push({ id: 'pk' + Date.now(), name: q.name, target: q.target, due: q.due, closed: false }); return pockets(s); },
+    closePocket: function (s, me, q) {
+      var p = pockets(s).filter(function (x) { return x.id === q.id; })[0];
+      if (p.left > 0) s.tx.push({ id: 'a' + Date.now().toString(36) + 'close', date: today(), person: me, kind: '저축·투자', category: POCKET_CAT, content: p.name + ' 남은 돈', amount: -p.left, memo: '', pocket: p.id, after: true });
+      s.pockets.forEach(function (x) { if (x.id === q.id) x.closed = true; }); return pockets(s);
+    },
     parse: function (s, me, q) {
       var p = parseEntry(q.text, today()), hist = s.tx, c = null, src = '';
       var exact = hist.filter(function (h) { return h.content === p.content; });
       if (p.content && exact.length) { c = classifyByHistory(p.content, exact); src = '지난 기록'; }
       if (!c) { c = classifyByKeywords(q.text); src = '키워드'; }
       if (!c && p.content) { c = classifyByHistory(p.content, hist); src = '지난 기록'; }
-      return { date: p.date, amount: p.amount, content: p.content || q.text, kind: c ? c.kind : '', category: c ? c.category : '', source: c ? src : '', shared: guessShared(q.text) };
+      return { date: p.date, amount: p.amount, content: p.content || q.text, kind: c ? c.kind : '', category: c ? c.category : '', source: c ? src : '', shared: guessShared(q.text), out: !!c && c.kind === '저축·투자' && isTakeOut(q.text) };
     },
     addTx: function (s, me, q) {
-      var tx = clean(Object.assign({}, q.tx)); tx.id = 'a' + Date.now().toString(36) + (q.rid || ''); tx.person = me;
+      var tx = clean(Object.assign({}, q.tx)); tx.id = 'a' + Date.now().toString(36) + (q.rid || ''); tx.person = me; tx.after = true;
       var had = q.rid && s.tx.filter(function (r) { return String(r.id).slice(9) === q.rid; })[0]; if (had) return { id: had.id, rewards: [] };
       s.tx.push(tx);
       if (q.inboxId) s.inbox = s.inbox.filter(function (b) { return b.id !== q.inboxId; });
@@ -268,11 +298,13 @@
       });
       return shop(s);
     },
-    assets: function (s) { return { baseDate: s.baseDate, rows: s.assets, totals: totals(s), goals: goals(s) }; },
+    assets: function (s) { var t = totals(s); return { baseDate: s.baseDate, buckets: t.buckets, total: t.합계, goals: goals(s) }; },
     saveAssets: function (s, me, q) {
-      q.rows.forEach(function (r) { var a = s.assets.filter(function (x) { return x.row === r.row; })[0]; if (a) a.amount = r.amount; });
-      s.baseDate = today();
-      s.goals.forEach(function (g) { g.base = s.assets.filter(function (a) { return a.item === g.item; }).reduce(function (x, a) { return x + a.amount; }, 0); g.baseDate = today(); });
+      var now = totals(s).buckets, out = [];
+      s.gap = { date: today(), 초연: 0, 유민: 0 }; ['초연', '유민'].forEach(function (p) { if (q.buckets[p] && q.buckets[p].현금 != null) s.gap[p] = q.buckets[p].현금 - (now[p].현금 || 0); });
+      ['초연', '유민', '공동'].forEach(function (p) { BUCKETS.forEach(function (b) { var v = q.buckets[p] && q.buckets[p][b] != null ? q.buckets[p][b] : now[p][b]; if (v) out.push({ person: p, item: b, amount: v }); }); });
+      s.assets = out; s.baseDate = today(); s.tx.forEach(function (r) { r.after = false; });
+      s.goals.forEach(function (g) { g.base = out.filter(function (a) { return a.item === g.item; }).reduce(function (x, a) { return x + a.amount; }, 0); g.baseDate = today(); });
       return H.assets(s);
     },
     setGoal: function (s, me, q) { s.goals.forEach(function (g) { if (g.name === q.name) { g.target = q.target; if (q.due != null) g.due = q.due; } }); return goals(s); }

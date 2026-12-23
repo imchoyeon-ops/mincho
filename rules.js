@@ -70,6 +70,72 @@ function txRewards(tx, recordDoneToday) {
 }
 
 function isBiz(tx) { return (tx.kind === '지출' && RULES.BIZ_COST.indexOf(tx.category) >= 0) || (tx.kind === '수입' && RULES.BIZ_INCOME.indexOf(tx.category) >= 0); }
+// ---------- 재산 묶음 ----------
+// 통장은 몰라도 카테고리를 보면 돈이 어디로 옮겨 갔는지 알 수 있어요.
+var BUCKETS = ['현금', '적금', '청약', '결혼자금', '비상금', '주머니', '투자', '연금'];
+var POCKET_CAT = '큰돈 주머니';   // 여행·경조사처럼 가끔 나가는 돈을 미리 모으는 저축 카테고리
+var DAY_BONES = 30, PROMISE_BONES = 20;   // 재테크데이 둘 다 확인 / 이번 달 약속을 다 지킴
+function bucketOf(item) {   // 재산 항목 이름 → 묶음
+  var t = String(item || '');
+  if (BUCKETS.indexOf(t) >= 0) return t;
+  if (/주머니/.test(t)) return '주머니';
+  if (/ISA|주식|투자|펀드|ETF|채권|코인/i.test(t)) return '투자';
+  if (/청약/.test(t)) return '청약';
+  if (/연금|IRP|노란우산/i.test(t)) return '연금';
+  if (/적금|예금/.test(t) && !/입출금/.test(t)) return '적금';
+  if (/결혼/.test(t)) return '결혼자금';
+  if (/비상금/.test(t)) return '비상금';
+  return '현금';
+}
+// 저축 기록이 누구의 재산이 되는지: 비상금은 공동, '초연 청약'처럼 상대 이름만 있으면 상대 것
+function savingOwner(tx) {
+  if (tx.category === '비상금') return '공동';
+  var t = String(tx.content || '') + ' ' + String(tx.memo || '');
+  var o = RULES.PEOPLE.filter(function (p) { return p !== tx.person; })[0];
+  return t.indexOf(o) >= 0 && t.indexOf(tx.person) < 0 ? o : tx.person;
+}
+// base: [{person,item,amount}] 마지막으로 저장한 금액, txs: 그 뒤의 기록, totals: 사람별 (저장 금액 + 수입 − 지출)
+// 주머니 계산. rows: 주머니 표시가 있는 기록을 적은 순서대로. 모은 돈까지만 주머니에서 빠지고, 넘친 돈은 쓴 사람 현금에서 나가요.
+function pocketFlow(rows) {
+  var by = {}, moves = [];
+  rows.forEach(function (r) {
+    var p = by[r.pocket] = by[r.pocket] || { saved: 0, spent: 0, refund: 0, left: 0 }, m = 0;
+    if (r.kind === '저축·투자') { m = r.amount < 0 ? -Math.min(-r.amount, p.left) : r.amount; p.saved += m; }
+    else if (r.kind === '지출') { m = -Math.min(r.amount, p.left); p.spent += r.amount; }
+    else if (r.kind === '수입') p.refund += r.amount;
+    p.left += m;
+    if (m) moves.push({ tx: r, person: r.person, amount: m });
+  });
+  return { by: by, moves: moves };
+}
+// 이번 기간 약속이 얼마나 지켜졌는지
+function planProgress(items, txs) {
+  return items.map(function (i) {
+    var done = txs.filter(function (r) { return r.kind === '저축·투자' && r.person === i.person && r.category === i.category && (i.category !== POCKET_CAT || r.pocket === i.pocket); })
+      .reduce(function (s, r) { return s + r.amount; }, 0);
+    return Object.assign({}, i, { done: done, ok: done >= i.amount });
+  });
+}
+function assetBuckets(base, txs, totals, pocketMoves) {
+  var out = { 초연: {}, 유민: {}, 공동: {} }, paid = { 초연: 0, 유민: 0 };
+  var fixed = { 초연: 0, 유민: 0, 공동: 0 };
+  base.forEach(function (a) {
+    var b = a.item === '이월' ? '현금' : bucketOf(a.item);
+    if (b === '현금' || !out[a.person]) return;
+    out[a.person][b] = (out[a.person][b] || 0) + a.amount; fixed[a.person] += a.amount;
+  });
+  txs.forEach(function (r) {
+    if (r.kind !== '저축·투자' || r.category === POCKET_CAT || paid[r.person] == null) return;
+    var w = savingOwner(r), b = bucketOf(r.category);
+    if (b === '현금') return;
+    out[w][b] = (out[w][b] || 0) + r.amount; paid[r.person] += r.amount;
+  });
+  (pocketMoves || []).forEach(function (m) { if (paid[m.person] == null) return; out.공동.주머니 = (out.공동.주머니 || 0) + m.amount; paid[m.person] += m.amount; });
+  ['초연', '유민', '공동'].forEach(function (p) { var c = totals[p] - fixed[p] - (paid[p] || 0); if (p !== '공동' || c) out[p].현금 = c; });
+  return out;
+}
+function isTakeOut(text) { return /꺼냈|꺼내|꺼냄|찾았|인출|해지/.test(String(text || '')); }
+
 // 같이 쓴 돈: I열 표시가 있으면 그대로, 없으면 메모·내용의 말로 짐작
 function guessShared(text) { return /같이|2인|둘이|커플|데이트|(초연|유민)(이랑|랑|이하고|하고|이와)/.test(String(text || '')) || (/초연/.test(text || '') && /유민/.test(text || '')); }
 
@@ -164,7 +230,9 @@ function parseEntry(text, todayStr) {
   var content = toks.join(' ')
     .replace(/\s*(먹었어|먹음|마셨어|탔어|샀어|삼|했어|함|썼어|씀|냈어|결제했어|결제함|넣었어|넣음|보냈어|이체했어|입금했어|받았어|들어왔어|들어옴|나갔어)\s*$/, '')
     .trim();
-  return { date: date, amount: amount, content: content };
+  var ct = content;
+  if (isTakeOut(text)) ct = String(ct).replace(/꺼$/, '꺼냄');
+  return { date: date, amount: amount, content: ct };
 }
 
 // 여러 개를 한 번에: '택배비 3090, 커피 4500' → 두 줄 (모든 조각에 금액이 있을 때만)
